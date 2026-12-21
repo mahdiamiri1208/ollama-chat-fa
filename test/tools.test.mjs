@@ -200,7 +200,7 @@ test("get_shipping_info: reports configured shipping policy and city fees", asyn
   );
 });
 
-test("get_product_reviews: returns average, distribution and recent reviews from data", async () => {
+test("get_product_reviews: returns average, distribution, product details and all reviews", async () => {
   const product = store.products.find((p) => p.name.includes("آریا"));
   const tool = await callTool("get_product_reviews", { product_name: "هدفون آریا" });
   assert.equal(tool.status, "done");
@@ -208,6 +208,7 @@ test("get_product_reviews: returns average, distribution and recent reviews from
   assert.ok(tool.result.includes(product.name));
   assert.ok(tool.result.includes(`میانگین امتیاز ${product.average_rating}/۵`));
   assert.ok(tool.result.includes(`تعداد نظرات: ${product.review_count}`));
+  assert.ok(tool.result.includes(`توضیح محصول: ${product.description}`));
 
   for (const star of [5, 4, 3, 2, 1]) {
     const count = product.reviews.filter((r) => r.rating === star).length;
@@ -217,19 +218,29 @@ test("get_product_reviews: returns average, distribution and recent reviews from
     );
   }
 
-  const dateValue = (d) => d.split("/").reduce((acc, n) => acc * 100 + Number(n), 0);
-  const latest = product.reviews.slice().sort((a, b) => dateValue(b.date) - dateValue(a.date))[0];
-  assert.ok(tool.result.includes(latest.author), "latest reviewer should be included");
-  assert.ok(
-    tool.result.includes(latest.text.replace(/\s+/g, " ").trim().slice(0, 25)),
-    "latest review text should be included",
-  );
+  assert.ok(tool.result.includes(`همه‌ی نظرات (${fa(product.reviews.length)} نظر`));
+  for (const review of product.reviews) {
+    assert.ok(tool.result.includes(`${review.author} (`), `missing review by ${review.author}`);
+    assert.ok(
+      tool.result.includes(review.text.replace(/\s+/g, " ").trim()),
+      `full review text by ${review.author} should be included`,
+    );
+  }
 
   const ambiguous = await callTool("get_product_reviews", { product_name: "هدفون" });
   assert.match(ambiguous.result, /چند محصول با این توضیحات پیدا شد/);
 
   const missing = await callTool("get_product_reviews", { product_name: "یخچال" });
   assert.match(missing.result, /همچین محصولی در فروشگاه ما وجود ندارد/);
+});
+
+test("get_product_reviews: includes fit evidence from older reviews, not only the latest four", async () => {
+  const product = store.products.find((p) => p.id === "p03");
+  const tool = await callTool("get_product_reviews", { product_name: "ایرباد نبولا" });
+  assert.equal(tool.status, "done");
+  assert.ok(tool.result.includes("روی گوش خیلی راحته"));
+  assert.ok(tool.result.includes("روی گوش برام اذیت‌کننده‌ست"));
+  assert.ok(tool.result.includes(`مقاومت: ${product.specs["مقاومت"]}`));
 });
 
 test("tools schema offered to Ollama stays in sync with store categories", async () => {
@@ -404,4 +415,52 @@ test("confirm_order: rejects missing and unknown codes", async () => {
     toolTurnScript("confirm_order", { order_id: "ZZZZZ" }),
   );
   assert.match(unknown.result, /در انتظار تأیید نیست یا منقضی شده است/);
+});
+
+test("list_products: keyword search tolerates Persian typos and spelling variants", async () => {
+  const tool = await callTool("list_products", { category: "audio", keyword: "آیرپد" });
+  assert.equal(tool.status, "done");
+  const lines = tool.result.split("\n");
+  assert.equal(lines.length, 1, `expected only the earbud, got: ${tool.result}`);
+  assert.match(lines[0], /ایرباد بی‌سیم نبولا میکرو/);
+
+  const unrelated = await callTool("list_products", { keyword: "یخچال" });
+  assert.match(unrelated.result, /هیچ محصولی با این فیلترها پیدا نشد/);
+});
+
+test("Persian matching helpers normalize letters and match general typos", async () => {
+  const {
+    normalizePersian,
+    tokenizePersian,
+    fuzzyTokenMatch,
+    keywordMatchesHaystack,
+  } = await import("../lib/product-text.mjs");
+
+  assert.equal(normalizePersian("آيـرپَد"), normalizePersian("ایرپد"));
+  assert.equal(normalizePersian("كَيفِيَّت"), normalizePersian("کیفیت"));
+  assert.deepEqual(tokenizePersian("هدفون‌های بی‌سیم"), ["هدفون", "های", "بی", "سیم"]);
+
+  assert.equal(fuzzyTokenMatch("ایرپد", "ایرباد"), true);
+  assert.equal(fuzzyTokenMatch("نیوفته", "نیفتد"), true);
+  assert.equal(fuzzyTokenMatch("ماوس", "لپتاپ"), false);
+
+  assert.equal(
+    keywordMatchesHaystack("آیرپد", tokenizePersian("ایرباد بی‌سیم نبولا میکرو")),
+    true,
+  );
+  assert.equal(
+    keywordMatchesHaystack("یخچال", tokenizePersian("پایه خنک‌کننده لپ‌تاپ")),
+    false,
+  );
+});
+
+test("system prompt and reviews tool require evidence for fit/comfort and preserve product type", async () => {
+  const { SYSTEM_PROMPT, STATIC_TOOLS } = await import("../lib/tools.mjs");
+  assert.match(SYSTEM_PROMPT, /colloquial or misspelled Persian/);
+  assert.match(SYSTEM_PROMPT, /never substitute a different form factor/);
+  assert.match(SYSTEM_PROMPT, /slipping or falling out of the ear/);
+  assert.match(SYSTEM_PROMPT, /Never invent store policies/);
+
+  const reviewsTool = STATIC_TOOLS.find((t) => t.function.name === "get_product_reviews");
+  assert.match(reviewsTool.function.description, /ALWAYS call this before answering/);
 });

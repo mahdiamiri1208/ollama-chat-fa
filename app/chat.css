@@ -675,7 +675,6 @@ button {
 }
 
 .thinking-head .chev {
-  margin-inline-start: auto;
   width: 14px;
   height: 14px;
   opacity: 0.7;
@@ -687,6 +686,12 @@ button {
 }
 
 .thinking-timer {
+  font-size: 11.5px;
+  opacity: 0.85;
+  margin-inline-start: auto;
+}
+
+.thinking-toggle {
   font-size: 11.5px;
   opacity: 0.85;
 }
@@ -701,15 +706,17 @@ button {
 }
 
 .thinking-text {
-  direction: rtl;
   color: var(--text-muted);
   font-size: 13px;
   line-height: 1.9;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.thinking-line {
   text-align: start;
-  /* Reasoning is often English; let each paragraph pick its own direction. */
   unicode-bidi: plaintext;
+  white-space: pre-wrap;
+  min-height: 1.9em;
 }
 
 .thinking-pulse {

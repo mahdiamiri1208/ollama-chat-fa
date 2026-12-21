@@ -5,6 +5,7 @@ import { Icon } from "./Icon";
 import { ThinkingPanel } from "./ThinkingPanel";
 import { ToolTimeline } from "./ToolTimeline";
 import { markdownComponents } from "./CodeBlock";
+import { useState } from "react";
 import {
   BLOCKED_HTML,
   formatSeconds,

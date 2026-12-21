@@ -36,7 +36,8 @@ const chatRequest = (body, headers = {}) =>
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
 
-test("POST /api/chat rejects a model outside the allowlist before calling Ollama", async () => {
+test("POST /api/chat rejects a model outside a configured allowlist before calling Ollama", async () => {
+  process.env.ALLOWED_MODELS = "gpt-oss:20b,qwen3:8b";
   mock.reset();
   const res = await chatPost(
     chatRequest({ messages: [{ role: "user", content: "سلام" }], model: "evil-model:1b" }),
@@ -44,6 +45,11 @@ test("POST /api/chat rejects a model outside the allowlist before calling Ollama
   assert.equal(res.status, 400);
   assert.deepEqual(await res.json(), { error: "مدل انتخاب‌شده مجاز نیست." });
   assert.equal(mock.stats.chats, 0);
+
+  const notString = await chatPost(
+    chatRequest({ messages: [{ role: "user", content: "سلام" }], model: 123 }),
+  );
+  assert.equal(notString.status, 400);
 });
 
 test("POST /api/chat rejects malformed JSON and oversized bodies", async () => {
@@ -89,7 +95,9 @@ test("optional bearer token protects /api/chat and /api/models", async () => {
     }),
   );
   assert.equal(modelsAuth.status, 200);
-  assert.deepEqual(await modelsAuth.json(), { models: ["gpt-oss:20b", "qwen3:8b"] });
+  assert.deepEqual(await modelsAuth.json(), {
+    models: ["gpt-oss:20b", "qwen3:8b", "llama3:8b"],
+  });
 });
 
 test("POST /api/chat rate limits requests per client IP", async () => {
@@ -111,10 +119,12 @@ test("POST /api/chat rate limits requests per client IP", async () => {
   assert.equal(otherClient.status, 400);
 });
 
-test("GET /api/models filters Ollama models by the allowlist", async () => {
+test("GET /api/models returns all Ollama models unless ALLOWED_MODELS is set", async () => {
   const defaults = await getModels(new Request("http://localhost/api/models"));
   assert.equal(defaults.status, 200);
-  assert.deepEqual(await defaults.json(), { models: ["gpt-oss:20b", "qwen3:8b"] });
+  assert.deepEqual(await defaults.json(), {
+    models: ["gpt-oss:20b", "qwen3:8b", "llama3:8b"],
+  });
 
   process.env.ALLOWED_MODELS = "llama3:8b";
   const custom = await getModels(new Request("http://localhost/api/models"));
@@ -141,12 +151,12 @@ test("GET /api/health reports degraded (503) when Ollama is unreachable", async 
   assert.equal(body.checks.storeData, "ok");
 });
 
-test("POST /api/chat accepts an allowed model and streams NDJSON events", async () => {
+test("POST /api/chat accepts any Ollama model by default and streams NDJSON events", async () => {
   mock.reset();
   const res = await chatPost(
     chatRequest({
       messages: [{ role: "user", content: "سلام" }],
-      model: "gpt-oss:20b",
+      model: "llama3:8b",
       think: true,
     }),
   );
@@ -163,4 +173,5 @@ test("POST /api/chat accepts an allowed model and streams NDJSON events", async 
   assert.ok(lines.some((e) => e.type === "content"));
   assert.ok(lines.some((e) => e.type === "tool" && e.status === "done"));
   assert.ok(lines.some((e) => e.type === "stats"));
+  assert.equal(mock.stats.chatBodies.at(-1)?.model, "llama3:8b");
 });

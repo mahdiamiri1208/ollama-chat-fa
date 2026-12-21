@@ -227,9 +227,26 @@ test("hybrid gate: «پشتم موقع کار درد می‌گیره» accepts t
   assert.ok(chair.sim >= 0.45 && chair.sim < 0.49, `chair sim=${chair.sim}`);
 });
 
+test("typo tolerance: «آیرپد» and «آیرپد فیت» are corrected via catalog vocabulary", live, async () => {
+  const plain = await search("آیرپد");
+  assert.equal(plain.map.correctedQuery, "ایرباد");
+  assert.equal(plain.map.matchIds[0], "p03", `matches: ${plain.names.join(" | ")}`);
+
+  const fit = await search("آیرپد فیت");
+  assert.equal(fit.map.correctedQuery, "ایرباد فیت");
+  assert.equal(fit.matched[0]?.id, "p03", `matches: ${fit.names.join(" | ")}`);
+});
+
+test("colloquial Persian: «ایرباد که از گوشم نیوفته» ranks the earbud first", live, async () => {
+  const r = await search("ایرباد که از گوشم نیوفته");
+  assert.equal(r.map.matchIds[0], "p03", `matches: ${r.names.join(" | ")}`);
+  assert.ok(r.matched[0].name.includes("ایرباد"));
+});
+
 test("hybrid gate: «یخچال فریزر» rejects the borderline cooling-pad match", live, async () => {
   const r = await search("یخچال فریزر");
   assert.equal(r.matched.length, 0, `matched: ${r.names.join(" | ")}`);
+  assert.equal(r.map.correctedQuery, undefined);
   const top = r.map.points[0];
   assert.ok(top.name.includes("خنک‌کننده"), `top point: ${top.name}`);
   assert.ok(top.sim >= 0.45 && top.sim < 0.49, `top sim=${top.sim}`);
