@@ -38,6 +38,7 @@ Thumbs.db
 # Temporary files
 *.tmp
 *.temp
+.qoder-office-docx-locks/
 
 # Coverage
 coverage/
