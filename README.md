@@ -100,7 +100,7 @@ API فقط نقش‌های `user` و `assistant` را از تاریخچه می�
 ## ابزارها و اطلاعات فروشگاه
 
 - `list_products` فیلتر دسته‌بندی، کلمه‌ی کلیدی، بازه‌ی قیمت و حداقل موجودی را ترکیب می‌کند. برای «بیش از ۵۰ عدد»، حداقل موجودی ۵۱ است.
-- `search_products_semantic` جست‌وجو بر اساس معنی: بردار عبارت کوتاهِ نیاز مشتری با `bge-m3` ساخته می‌شود و شباهت کسینوسی آن با بردار همه‌ی محصولات سنجیده می‌شود؛ حداکثر ۵ نتیجه‌ی بالای آستانه‌ی ۰٫۴۵ برگردانده می‌شود. داده‌ی نقشه (امتیاز همه‌ی محصولات + مختصات دوبعدی/سه‌بعدی PCA) هم در `toolLog[].map` به رابط می‌رسد.
+- `search_products_semantic` جست‌وجو بر اساس معنی: بردار عبارت کوتاهِ نیاز مشتری با `bge-m3` ساخته می‌شود و شباهت کسینوسی آن با بردار همه‌ی محصولات سنجیده می‌شود؛ حداکثر ۵ نتیجه‌ی بالای آستانه‌ی ۰٫۴۵ برگردانده می‌شود. داده‌ی نقشه (امتیاز همه‌ی محصولات + مختصات دوبعدی/سه‌بعدی PCA) هم در فیلد `map` رویداد `tool` به رابط می‌رسد.
 - `check_inventory` قیمت و موجودی یک محصول مشخص را بررسی می‌کند.
 - `get_price_extremes` ارزان‌ترین و گران‌ترین محصول کل فهرست را مستقیم از داده‌ها محاسبه می‌کند.
 - `get_shipping_info` فقط سیاست ثبت‌شده را اعلام می‌کند و هزینه یا زمان ارسال را حدس نمی‌زند.
@@ -117,24 +117,37 @@ API فقط نقش‌های `user` و `assistant` را از تاریخچه می�
 
 | مسیر | نقش |
 |---|---|
-| `app/api/chat/route.js` | مسیر چت: اعتبارسنجی ورودی، system prompt، ابزارها و حلقه‌ی tool-calling روی Ollama |
+| `app/api/chat/route.js` | مسیر چت: اعتبارسنجی ورودی و ارسال پاسخ NDJSON استریمی |
 | `app/api/models/route.js` | دریافت فهرست مدل‌های موجود از Ollama |
+| `lib/chat.mjs` | حلقه‌ی tool-calling، استریم NDJSON از Ollama و مدیریت رویدادها |
+| `lib/tools.mjs` | system prompt، تعریف و پیاده‌سازی ابزارهای فروشگاه |
 | `lib/ollama.mjs` | آدرس سرور Ollama و مدل embedding از متغیرهای محیطی |
 | `lib/semantic.mjs` | جست‌وجوی معنایی، شباهت کسینوسی و ساخت داده‌ی نقشه |
 | `lib/store.mjs` | خواندن کش‌شده‌ی `store-data.json` و `store-info.json` بر اساس mtime |
 | `scripts/build-embeddings.mjs` | ساخت `data/embeddings.json` (بردار محصولات + PCA) |
 | `data/store-data.json` | فهرست محصولات فروشگاه |
 | `data/store-info.json` | سیاست ارسال فروشگاه |
-| `test/semantic-check.mjs` | بررسی کیفی جست‌وجوی معنایی روی چند گروه سؤال نمونه |
-| `test/api-check.mjs` | بررسی یکپارچه‌ی `/api/chat` (نیازمند سرور در حال اجرا) |
+| `test/tools.test.mjs` | تست خودکار ابزارهای فروشگاه روی Ollama ماک |
+| `test/chat.test.mjs` | تست خودکار قرارداد استریم، حلقه‌ی ابزار، کش و خطاها روی Ollama ماک |
+| `test/semantic-live.test.mjs` | تست کیفیت جست‌وجوی معنایی روی Ollama واقعی |
+| `test/helpers/mock-ollama.mjs` | سرور Ollama شبیه‌سازی‌شده برای تست‌های آفلاین |
+| `test/semantic-check.mjs` | چاپ تشخیصی نتایج جست‌وجوی معنایی روی چند گروه سؤال نمونه |
+| `test/api-check.mjs` | بررسی دستی یکپارچه‌ی `/api/chat` (نیازمند سرور در حال اجرا) |
 | `docs/` | گزارش نهایی پروژه (Word و PDF) |
 
 ## تست‌ها
 
 ```bash
-node test/semantic-check.mjs          # نیازمند Ollama و data/embeddings.json
-node test/api-check.mjs "سؤال شما"    # نیازمند npm run dev در حال اجرا
+npm test                  # آفلاین: ابزارها + قرارداد استریم (Ollama ماک، بدون نیاز به سرویس بیرونی)
+npm run test:semantic     # کیفیت جست‌وجوی معنایی روی Ollama واقعی (نیازمند bge-m3 و embeddings.json)
+npm run test:api "سؤال"   # تست دستی روی سرور در حال اجرا (npm run dev / npm start)
 ```
+
+- `npm test` در GitHub Actions (`.github/workflows/ci.yml`) همراه با
+  `npm run build` اجرا می‌شود.
+- `npm run test:semantic` اگر Ollama در دسترس نباشد با skip گزارش می‌شود؛ دو
+  ضعف شناخته‌شده‌ی بازیابی با `todo` علامت خورده‌اند تا بعد از بهبود بازیابی
+  از todo خارج شوند.
 
 ## نکته‌ی استقرار
 

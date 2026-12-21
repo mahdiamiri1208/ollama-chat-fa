@@ -6,7 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "embed": "node scripts/build-embeddings.mjs"
+    "embed": "node scripts/build-embeddings.mjs",
+    "test": "node --test test/tools.test.mjs test/chat.test.mjs",
+    "test:semantic": "node --test test/semantic-live.test.mjs",
+    "test:api": "node test/api-check.mjs"
   },
   "dependencies": {
     "next": "16.3.4",
