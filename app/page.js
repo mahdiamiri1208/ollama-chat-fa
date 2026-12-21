@@ -1482,11 +1482,23 @@ export default function Home() {
               status: evt.status || "running",
               result: evt.result,
               ms: evt.ms,
+              ...(evt.map ? { map: evt.map } : {}),
             };
             if (idx === -1) tools.push(next);
             else tools[idx] = { ...tools[idx], ...next };
             return { tools, ...endThinking(m) };
           });
+          if (evt.map) {
+            setSemanticMap(evt.map);
+            setMapOpen(true);
+          }
+          break;
+        }
+        case "map": {
+          if (!evt.map) break;
+          patchLast(() => ({ questionMap: evt.map }));
+          setSemanticMap(evt.map);
+          setMapOpen(true);
           break;
         }
         case "stats": {
