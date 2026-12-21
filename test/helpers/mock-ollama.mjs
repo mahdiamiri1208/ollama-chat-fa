@@ -34,7 +34,11 @@ export async function startMockOllama({ port = 0 } = {}) {
 
     if (req.url === "/api/tags") {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ models: [{ name: "gpt-oss:20b" }] }));
+      res.end(
+        JSON.stringify({
+          models: [{ name: "gpt-oss:20b" }, { name: "qwen3:8b" }, { name: "llama3:8b" }],
+        }),
+      );
       return;
     }
 

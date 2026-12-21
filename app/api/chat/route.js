@@ -1,13 +1,45 @@
 import { DEFAULT_MODEL, streamAssistant } from "../../../lib/chat.mjs";
+import { getMaxChatBodyBytes, isModelAllowed } from "../../../lib/config.mjs";
+import {
+  checkRateLimit,
+  clientKey,
+  isAuthorized,
+  jsonResponse,
+  readBodyWithLimit,
+} from "../../../lib/http.mjs";
+import { logger } from "../../../lib/logger.mjs";
 
 export const runtime = "nodejs";
 
 export async function POST(req) {
+  if (!isAuthorized(req)) {
+    return jsonResponse({ error: "دسترسی غیرمجاز است." }, 401, {
+      "WWW-Authenticate": "Bearer",
+    });
+  }
+
+  const client = clientKey(req);
+  const limit = checkRateLimit(client);
+  if (!limit.allowed) {
+    logger.warn("chat_rate_limited", { client });
+    return jsonResponse(
+      { error: "تعداد درخواست‌ها بیش از حد مجاز است؛ کمی بعد دوباره تلاش کنید." },
+      429,
+      { "Retry-After": String(limit.retryAfterSeconds) },
+    );
+  }
+
+  const bodyResult = await readBodyWithLimit(req, getMaxChatBodyBytes());
+  if (!bodyResult.ok) {
+    logger.warn("chat_body_too_large", { client });
+    return jsonResponse({ error: "حجم درخواست بیش از حد مجاز است." }, 413);
+  }
+
   let messages;
   let model;
   let think;
   try {
-    const body = await req.json();
+    const body = JSON.parse(bodyResult.text);
     messages = Array.isArray(body.messages)
       ? body.messages
           .filter(
@@ -22,10 +54,11 @@ export async function POST(req) {
     model = body.model || DEFAULT_MODEL;
     think = body.think === true;
   } catch (e) {
-    return new Response(JSON.stringify({ error: "درخواست نامعتبر است." }), {
-      status: 400,
-      headers: { "Content-Type": "application/json" },
-    });
+    return jsonResponse({ error: "درخواست نامعتبر است." }, 400);
+  }
+
+  if (!isModelAllowed(model)) {
+    return jsonResponse({ error: "مدل انتخاب‌شده مجاز نیست." }, 400);
   }
 
   const lastUserText =
@@ -38,6 +71,32 @@ export async function POST(req) {
 
   const encoder = new TextEncoder();
   let closed = false;
+  let logged = false;
+  const startedAt = Date.now();
+  const logEnd = (outcome) => {
+    if (logged) return;
+    logged = true;
+    logger.info("chat_stream_end", {
+      client,
+      model,
+      messages: messages.length,
+      think,
+      outcome,
+      durationMs: Date.now() - startedAt,
+    });
+  };
+  const logError = (error) => {
+    if (logged) return;
+    logged = true;
+    logger.error("chat_stream_error", {
+      client,
+      model,
+      messages: messages.length,
+      think,
+      durationMs: Date.now() - startedAt,
+      error,
+    });
+  };
 
   const stream = new ReadableStream({
     start(out) {
@@ -68,9 +127,15 @@ export async function POST(req) {
         signal: upstreamAbort.signal,
         lastUserText,
       })
-        .then(finish)
+        .then(() => {
+          logEnd("done");
+          finish();
+        })
         .catch((err) => {
-          if (err?.name !== "AbortError") {
+          if (err?.name === "AbortError") {
+            logEnd("aborted");
+          } else {
+            logError(err?.message || "unknown");
             emit({ type: "error", message: err?.message || "خطای ناشناخته." });
           }
           finish();
@@ -80,6 +145,7 @@ export async function POST(req) {
         });
     },
     cancel() {
+      logEnd("cancelled");
       closed = true;
       upstreamAbort.abort();
     },

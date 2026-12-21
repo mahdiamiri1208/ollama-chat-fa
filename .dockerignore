@@ -1,0 +1,12 @@
+node_modules
+.next
+.git
+.github
+.env
+.env.*
+docs
+test
+scripts
+coverage
+*.log
+.qoder-office-docx-locks
