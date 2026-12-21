@@ -9,7 +9,8 @@
     "embed": "node scripts/build-embeddings.mjs",
     "test": "node --test test/tools.test.mjs test/chat.test.mjs",
     "test:semantic": "node --test test/semantic-live.test.mjs",
-    "test:api": "node test/api-check.mjs"
+    "test:api": "node test/api-check.mjs",
+    "eval:semantic": "node scripts/eval-semantic.mjs"
   },
   "dependencies": {
     "next": "16.3.4",

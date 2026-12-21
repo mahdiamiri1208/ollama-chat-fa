@@ -5,18 +5,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { embedTexts, EMBED_MODEL } from "../lib/ollama.mjs";
+import { productEmbeddingText } from "../lib/product-text.mjs";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const STORE_PATH = path.join(DATA_DIR, "store-data.json");
 const OUT_PATH = path.join(DATA_DIR, "embeddings.json");
 const BATCH_SIZE = 8;
-
-function productText(p) {
-  const specs = Object.entries(p.specs || {})
-    .map(([k, v]) => `${k}: ${v}`)
-    .join("، ");
-  return `${p.name}. ${p.description || ""}${specs ? ` مشخصات: ${specs}` : ""}`;
-}
 
 function dot(a, b) {
   let s = 0;
@@ -110,7 +104,7 @@ async function main() {
   const vectors = [];
   for (let i = 0; i < products.length; i += BATCH_SIZE) {
     const batch = products.slice(i, i + BATCH_SIZE);
-    const embeddings = await embedTexts(batch.map(productText));
+    const embeddings = await embedTexts(batch.map(productEmbeddingText));
     vectors.push(...embeddings);
     console.log(`  بردارسازی ${Math.min(i + BATCH_SIZE, products.length)}/${products.length}`);
   }

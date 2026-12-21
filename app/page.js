@@ -748,7 +748,7 @@ function MapView({ map }) {
   const selected = map.points.find((p) => p.id === selectedId) || null;
   const hovered = map.points.find((p) => p.id === hoverId) || null;
 
-  // map.points is already sorted by similarity (desc), so index = rank.
+  // map.points is already sorted by hybrid match score (desc), so index = rank.
   const matches = map.points.filter((p) => matchSet.has(p.id));
   const rankOf = new Map(matches.map((p, i) => [p.id, i + 1]));
   // نزدیک‌ترین‌ها همیشه برای کشیدن خط استفاده می‌شوند (حتی زیر آستانه، کم‌رنگ).
@@ -885,8 +885,8 @@ function MapView({ map }) {
         <div className="qsum-sub">
           <span className="qsum-name">«{top.name}»</span>
           {matches.length > 0
-            ? ` · ${toPersianNumber(matches.length)} نتیجه بالای آستانه ${toPersianNumber(map.threshold)}`
-            : ` · هیچ محصولی بالای آستانه ${toPersianNumber(map.threshold)} نیست`}
+            ? ` · ${toPersianNumber(matches.length)} نتیجهٔ پذیرفته‌شده`
+            : " · نتیجهٔ مطمئنی پیدا نشد"}
         </div>
       </div>
 
@@ -1166,8 +1166,8 @@ function MapView({ map }) {
 
       <p className="map-caption">
         هر نقطه یک محصول است و رنگش دسته‌ی آن را نشان می‌دهد. خط‌چین پررنگ از
-        «سؤال شما» به نتیجه‌های بالای آستانه کشیده می‌شود و خط‌چین کم‌رنگ به
-        نزدیک‌ترین محصولاتِ زیر آستانه. شماره‌ی نقطه‌ها رتبه‌ی شباهت است.
+        «سؤال شما» به نتیجه‌های پذیرفته‌شده کشیده می‌شود و خط‌چین کم‌رنگ به
+        نزدیک‌ترین محصولاتِ ردشده. شماره‌ی نقطه‌ها رتبه‌ی تطابق است.
       </p>
 
       <div className="map-cats">
@@ -1187,10 +1187,10 @@ function MapView({ map }) {
           <span className="legend-dot match">۱</span> نتیجه (شماره = رتبه)
         </span>
         <span>
-          <span className="legend-line" /> بالای آستانه
+          <span className="legend-line" /> نتیجهٔ پذیرفته‌شده
         </span>
         <span>
-          <span className="legend-line faint" /> نزدیک‌ترین (زیر آستانه)
+          <span className="legend-line faint" /> نزدیک‌ترین (ردشده)
         </span>
         <span>
           <span className="legend-diamond" /> سؤال شما
@@ -1220,7 +1220,7 @@ function MapView({ map }) {
       </div>
 
       <div className="map-bars-head">
-        <span>رتبه‌بندی شباهت</span>
+        <span>رتبه‌بندی تطابق</span>
         <span className="map-threshold-note">
           خط‌چین = آستانه {toPersianNumber(map.threshold)}
         </span>

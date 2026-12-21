@@ -1,8 +1,7 @@
-// تست کیفیت جست‌وجوی معنایی روی Ollama واقعی (مدل bge-m3).
+// تست کیفیت جست‌وجوی معنایی و آستانه‌های ترکیبی روی Ollama واقعی (مدل bge-m3).
 //   npm run test:semantic
 // اگر Ollama در دسترس نباشد یا data/embeddings.json ساخته نشده باشد، همه‌ی
-// تست‌ها به‌صورت skip گزارش می‌شوند. دو مورد شناخته‌شده‌ی ضعیف با todo علامت
-// خورده‌اند تا وقتی بهبود بازیابی (گام ۵) انجام شود، از todo خارج شوند.
+// تست‌ها به‌صورت skip گزارش می‌شوند.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -24,7 +23,6 @@ if (!fs.existsSync(path.join(process.cwd(), "data", "embeddings.json"))) {
 if (skipReason) console.log(`تست‌های معنایی skip شدند: ${skipReason}`);
 
 const live = skipReason ? { skip: skipReason } : {};
-const todo = skipReason ? { skip: skipReason, todo: true } : { todo: true };
 
 async function search(query) {
   const { map, text } = await semanticSearch(query);
@@ -39,24 +37,36 @@ async function search(query) {
   };
 }
 
-test("map metadata, ordering and threshold rules", live, async () => {
+test("map metadata, hybrid ordering and acceptance rules", live, async () => {
   const { map, text, matched } = await search("هدست");
 
   assert.equal(map.query, "هدست");
   assert.equal(map.threshold, 0.45);
+  assert.equal(map.strongThreshold, 0.49);
+  assert.equal(map.lexicalBoost, 0.02);
   assert.equal(map.topK, 5);
   assert.equal(map.points.length, 35);
   assert.equal(map.dim, 1024);
-  assert.ok(map.points.length >= map.matchIds.length && map.matchIds.length > 0);
-  assert.ok(map.matchIds.length <= map.topK);
-  for (const p of matched) assert.ok(p.sim >= map.threshold, `${p.name} below threshold`);
+  assert.ok(map.matchIds.length > 0 && map.matchIds.length <= map.topK);
+
+  const accepted = (p) =>
+    p.sim >= map.strongThreshold || (p.sim >= map.threshold && p.lexical > 0);
+  for (const p of matched) {
+    assert.ok(
+      accepted(p),
+      `${p.name} (sim=${p.sim}, lex=${p.lexical}) must be accepted via strong similarity or lexical evidence`,
+    );
+  }
   for (let i = 1; i < map.points.length; i++) {
-    assert.ok(map.points[i - 1].sim >= map.points[i].sim, "points must be sorted by similarity");
+    assert.ok(
+      map.points[i - 1].score >= map.points[i].score,
+      "points must be sorted by hybrid score",
+    );
   }
   assert.deepEqual(
     map.matchIds,
-    map.points.slice(0, map.matchIds.length).map((p) => p.id),
-    "matchIds should be the top matches in order",
+    map.points.slice(0, map.topK).filter(accepted).map((p) => p.id),
+    "matchIds should be accepted candidates in ranked order",
   );
   assert.equal(typeof map.queryPoint.x, "number");
   assert.equal(typeof map.queryPoint.y, "number");
@@ -192,7 +202,7 @@ const CASES = [
     q: "سفالگری سنتی اصفهان",
     expect: (r) => {
       assert.equal(r.matched.length, 0, `matched: ${r.names.join(" | ")}`);
-      assert.match(r.text, /هیچ محصولی با شباهت بالای/);
+      assert.match(r.text, /هیچ محصولی با شباهت کافی/);
     },
   },
   {
@@ -209,13 +219,19 @@ for (const { q, expect } of CASES) {
   });
 }
 
-// شکاف‌های شناخته‌شده‌ی کیفیت بازیابی — با بهبود بازیابی (گام ۵) باید از todo دربیایند.
-test("known gap: «پشتم موقع کار درد می‌گیره» should suggest the chair", todo, async () => {
+test("hybrid gate: «پشتم موقع کار درد می‌گیره» accepts the chair with lexical evidence", live, async () => {
   const r = await search("پشتم موقع کار درد می‌گیره");
-  assert.ok(r.names.some((n) => n.includes("صندلی")), `matches: ${r.names.join(" | ")}`);
+  const chair = r.matched.find((p) => p.name.includes("صندلی"));
+  assert.ok(chair, `matches: ${r.names.join(" | ")}`);
+  assert.ok(chair.lexical > 0, "chair should be accepted via lexical evidence");
+  assert.ok(chair.sim >= 0.45 && chair.sim < 0.49, `chair sim=${chair.sim}`);
 });
 
-test("known gap: «یخچال فریزر» should not match any store product", todo, async () => {
+test("hybrid gate: «یخچال فریزر» rejects the borderline cooling-pad match", live, async () => {
   const r = await search("یخچال فریزر");
   assert.equal(r.matched.length, 0, `matched: ${r.names.join(" | ")}`);
+  const top = r.map.points[0];
+  assert.ok(top.name.includes("خنک‌کننده"), `top point: ${top.name}`);
+  assert.ok(top.sim >= 0.45 && top.sim < 0.49, `top sim=${top.sim}`);
+  assert.equal(top.lexical, 0);
 });
