@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "embed": "node --env-file-if-exists=.env.local --env-file-if-exists=.env scripts/build-embeddings.mjs",
-    "test": "node --test test/tools.test.mjs test/chat.test.mjs test/hardening.test.mjs",
+    "test": "node --test test/tools.test.mjs test/chat.test.mjs test/hardening.test.mjs test/auth.test.mjs",
     "test:semantic": "node --env-file-if-exists=.env.local --env-file-if-exists=.env --test test/semantic-live.test.mjs",
     "test:api": "node test/api-check.mjs",
     "eval:semantic": "node --env-file-if-exists=.env.local --env-file-if-exists=.env scripts/eval-semantic.mjs",

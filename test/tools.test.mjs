@@ -22,7 +22,7 @@ function formatListLine(p) {
   return `${p.name} — ${fa(p.price)} تومان — امتیاز ${p.average_rating}/۵ — موجودی: ${p.stock > 0 ? p.stock + " عدد" : "ناموجود"}`;
 }
 
-async function runEvents(userText) {
+async function runEvents(userText, { user = "09120000000" } = {}) {
   mock.reset();
   const events = [];
   await streamAssistant({
@@ -32,13 +32,14 @@ async function runEvents(userText) {
     think: false,
     signal: new AbortController().signal,
     lastUserText: userText,
+    user,
   });
   return events;
 }
 
-async function callTool(name, args) {
+async function callTool(name, args, options) {
   const spec = JSON.stringify([{ name, arguments: args }]);
-  const events = await runEvents(`CALL_TOOLS:${spec}`);
+  const events = await runEvents(`CALL_TOOLS:${spec}`, options);
   const finished = events.filter((e) => e.type === "tool" && e.status !== "running");
   assert.equal(finished.length, 1, "expected exactly one finished tool event");
   return finished[0];
@@ -262,6 +263,7 @@ test("tools schema offered to Ollama stays in sync with store categories", async
     "list_products",
     "prepare_order",
     "search_products_semantic",
+    "submit_order_details",
   ]);
 
   const listTool = body.tools.find((t) => t.function.name === "list_products");
@@ -327,7 +329,7 @@ function toolTurnScript(name, args, finalContent = "انجام شد.") {
   ];
 }
 
-async function scriptedRun(userText, script) {
+async function scriptedRun(userText, script, { user = "09120000000" } = {}) {
   mock.reset();
   mock.setScript(script);
   const events = [];
@@ -338,28 +340,68 @@ async function scriptedRun(userText, script) {
     think: false,
     signal: new AbortController().signal,
     lastUserText: userText,
+    user,
   });
   const finished = events.filter((e) => e.type === "tool" && e.status !== "running");
   assert.equal(finished.length, 1, "expected exactly one finished tool event");
   return finished[0];
 }
 
-test("prepare_order: creates a pending order with a confirmation code and correct total", async () => {
-  const product = store.products.find((p) => p.name.includes("آریا"));
-  const tool = await callTool("prepare_order", { product_name: "هدفون آریا", quantity: 2 });
+const ORDER_REF_RE = /شناسه سفارش: ([A-Z2-9]{5})/;
+const ADDRESS = {
+  province: "تهران",
+  city: "تهران",
+  street: "خیابان ولیعصر",
+  alley: "کوچه دوم",
+  plaque: "۱۲",
+  unit: "۳",
+  postal_code: "۱۲۳۴۵۶۷۸۹۰",
+};
 
-  assert.equal(tool.status, "done");
-  assert.match(tool.result, /سفارش در انتظار تأیید ساخته شد/);
-  const code = tool.result.match(ORDER_CODE_RE);
-  assert.ok(code, `expected a confirmation code in: ${tool.result}`);
-  assert.ok(tool.result.includes(`محصول: ${product.name}`));
-  assert.ok(tool.result.includes("تعداد: ۲ عدد"));
-  assert.ok(tool.result.includes(`قیمت واحد: ${fa(product.price)} تومان`));
-  assert.ok(tool.result.includes(`مبلغ کل: ${fa(product.price * 2)} تومان`));
-  assert.match(tool.result, /پیام بعدی/);
+async function createDraft(productName = "هدفون آریا", quantity = 1, options) {
+  const prepared = await callTool("prepare_order", { product_name: productName, quantity }, options);
+  const ref = prepared.result.match(ORDER_REF_RE);
+  assert.ok(ref, `expected an order reference in: ${prepared.result}`);
+  return { prepared, ref: ref[1] };
+}
+
+async function createPendingWithDetails(productName = "هدفون آریا", quantity = 1, extra = {}) {
+  const { ref } = await createDraft(productName, quantity);
+  const details = await callTool("submit_order_details", {
+    order_ref: ref,
+    ...ADDRESS,
+    ...extra,
+  });
+  assert.match(details.result, /اطلاعات سفارش ثبت شد/);
+  const code = details.result.match(ORDER_CODE_RE);
+  assert.ok(code, `expected a confirmation code in: ${details.result}`);
+  return { ref, details, code: code[1] };
+}
+
+test("prepare_order: creates a draft with a form and no confirmation code yet", async () => {
+  const product = store.products.find((p) => p.name.includes("آریا"));
+  const { prepared, ref } = await createDraft("هدفون آریا", 2);
+
+  assert.equal(prepared.status, "done");
+  assert.match(prepared.result, /پیش‌نویس سفارش ساخته شد/);
+  assert.ok(!ORDER_CODE_RE.test(prepared.result), "no confirmation code before details");
+  assert.ok(prepared.result.includes(`محصول: ${product.name}`));
+  assert.ok(prepared.result.includes("تعداد: ۲ عدد"));
+  assert.ok(prepared.result.includes(`قیمت واحد: ${fa(product.price)} تومان`));
+  assert.ok(prepared.result.includes(`جمع کالاها: ${fa(product.price * 2)} تومان`));
+  assert.ok(prepared.form, "prepare_order must return a form payload");
+  assert.equal(prepared.form.type, "order_details");
+  assert.equal(prepared.form.orderRef, ref);
 });
 
-test("prepare_order: validates quantity, stock and ambiguous product names", async () => {
+test("prepare_order: validates login, quantity, stock and ambiguous product names", async () => {
+  const anon = await callTool(
+    "prepare_order",
+    { product_name: "هدفون آریا", quantity: 1 },
+    { user: null },
+  );
+  assert.match(anon.result, /وارد حساب کاربری خود شوید/);
+
   const zero = await callTool("prepare_order", { product_name: "هدفون آریا", quantity: 0 });
   assert.match(zero.result, /تعداد سفارش باید عدد صحیح بین ۱ تا ۱۰۰۰ باشد/);
 
@@ -375,10 +417,85 @@ test("prepare_order: validates quantity, stock and ambiguous product names", asy
   assert.match(missing.result, /همچین محصولی در فروشگاه ما وجود ندارد/);
 });
 
+test("submit_order_details: validates address/discount and returns confirmation code", async () => {
+  const { ref } = await createDraft("هدفون آریا", 2);
+
+  const badPostal = await callTool("submit_order_details", {
+    order_ref: ref,
+    ...ADDRESS,
+    postal_code: "12345",
+  });
+  assert.match(badPostal.result, /کد پستی باید ۱۰ رقم باشد/);
+  assert.ok(badPostal.form, "validation errors re-show the form");
+  assert.equal(badPostal.form.orderRef, ref);
+  assert.match(badPostal.form.error, /کد پستی/);
+  assert.equal(badPostal.form.values.province, ADDRESS.province);
+
+  const badDiscount = await callTool("submit_order_details", {
+    order_ref: ref,
+    ...ADDRESS,
+    discount_code: "NOPE",
+  });
+  assert.match(badDiscount.result, /کد تخفیف معتبر نیست/);
+  assert.ok(badDiscount.form);
+  assert.match(badDiscount.form.error, /کد تخفیف/);
+
+  const ok = await callTool("submit_order_details", {
+    order_ref: ref,
+    ...ADDRESS,
+    discount_code: "WELCOME10",
+  });
+  assert.match(ok.result, /اطلاعات سفارش ثبت شد/);
+  const code = ok.result.match(ORDER_CODE_RE);
+  assert.ok(code, `expected a confirmation code in: ${ok.result}`);
+  // 10% of 3,700,000 = 370,000 but the code caps discount at 300,000.
+  assert.ok(ok.result.includes(`تخفیف: ${fa(300000)} تومان`));
+  assert.ok(ok.result.includes(`مبلغ قابل پرداخت: ${fa(3400000)} تومان`));
+  assert.ok(ok.result.includes("کد پستی 1234567890"));
+  assert.ok(ok.result.includes("خیابان ولیعصر"));
+  assert.ok(!ok.form, "successful submit should not re-show the form");
+
+  const again = await callTool("submit_order_details", {
+    order_ref: ref,
+    ...ADDRESS,
+  });
+  assert.match(again.result, /قبلاً ثبت شده است/);
+});
+
+test("submit_order_details: treats placeholder values as empty and applies no discount", async () => {
+  const { ref } = await createDraft("هدفون آریا", 1);
+  const result = await callTool("submit_order_details", {
+    order_ref: ref,
+    ...ADDRESS,
+    alley: "-",
+    unit: "ندارد",
+    discount_code: "-",
+  });
+  assert.match(result.result, /اطلاعات سفارش ثبت شد/);
+  assert.ok(result.result.includes("کد تخفیف: ندارد"));
+  assert.ok(!result.result.includes("— تخفیف:"), "no discount amount for empty code");
+  assert.ok(!result.result.includes("کوچه -"));
+  assert.ok(!result.result.includes("واحد ندارد"));
+  assert.ok(!result.result.includes("کوچه"));
+  assert.ok(!result.result.includes("واحد"));
+});
+
+test("submit_order_details: rejects orders owned by another user", async () => {
+  const { ref } = await createDraft("هدفون آریا", 1);
+  const other = await callTool(
+    "submit_order_details",
+    { order_ref: ref, ...ADDRESS },
+    { user: "09121111111" },
+  );
+  assert.match(other.result, /متعلق به حساب کاربری شما نیست/);
+});
+
 test("confirm_order: only succeeds when the user's own message contains the code", async () => {
   const product = store.products.find((p) => p.name.includes("آریا"));
-  const prepared = await callTool("prepare_order", { product_name: "هدفون آریا" });
-  const code = prepared.result.match(ORDER_CODE_RE)[1];
+  const { code, details } = await createPendingWithDetails("هدفون آریا", 1, {
+    discount_code: "GIFT50",
+  });
+  assert.ok(details.result.includes(`تخفیف: ${fa(50000)} تومان`));
 
   // مدل تلاش می‌کند بدون فرستادن کد از طرف کاربر سفارش را تأیید کند.
   const rejected = await scriptedRun(
@@ -388,6 +505,14 @@ test("confirm_order: only succeeds when the user's own message contains the code
   assert.match(rejected.result, /تأیید سفارش رد شد/);
   assert.match(rejected.result, /پیام خود کاربر/);
 
+  // کاربر دیگری نمی‌تواند این سفارش را تأیید کند.
+  const otherUser = await scriptedRun(
+    `تأیید ${code}`,
+    toolTurnScript("confirm_order", { order_id: code }),
+    { user: "09121111111" },
+  );
+  assert.match(otherUser.result, /متعلق به حساب کاربری شما نیست/);
+
   // کاربر خودش کد را می‌فرستد؛ همان سفارش در انتظار باقی مانده و حالا تأیید می‌شود.
   const accepted = await scriptedRun(
     `تأیید ${code}`,
@@ -396,7 +521,8 @@ test("confirm_order: only succeeds when the user's own message contains the code
   assert.match(accepted.result, /^سفارش تأیید شد\./);
   assert.ok(accepted.result.includes(`کد سفارش: ${code}`));
   assert.ok(accepted.result.includes(`محصول: ${product.name}`));
-  assert.ok(accepted.result.includes(`مبلغ کل: ${fa(product.price)} تومان`));
+  assert.ok(accepted.result.includes(`مبلغ قابل پرداخت: ${fa(product.price - 50000)} تومان`));
+  assert.ok(accepted.result.includes("خیابان ولیعصر"));
 
   // تأیید دوباره‌ی همان کد باید رد شود.
   const again = await scriptedRun(
@@ -406,7 +532,14 @@ test("confirm_order: only succeeds when the user's own message contains the code
   assert.match(again.result, /در انتظار تأیید نیست یا منقضی شده است/);
 });
 
-test("confirm_order: rejects missing and unknown codes", async () => {
+test("confirm_order: rejects draft orders and missing/unknown codes", async () => {
+  const { ref } = await createDraft("هدفون آریا", 1);
+  const draft = await scriptedRun(
+    `تأیید ${ref}`,
+    toolTurnScript("confirm_order", { order_id: ref }),
+  );
+  assert.match(draft.result, /آدرس و کد تخفیف را از طریق فرم ثبت کنید/);
+
   const missing = await scriptedRun("تأیید", toolTurnScript("confirm_order", {}));
   assert.match(missing.result, /کد سفارش مشخص نشده است/);
 
@@ -463,4 +596,7 @@ test("system prompt and reviews tool require evidence for fit/comfort and preser
 
   const reviewsTool = STATIC_TOOLS.find((t) => t.function.name === "get_product_reviews");
   assert.match(reviewsTool.function.description, /ALWAYS call this before answering/);
+
+  assert.match(SYSTEM_PROMPT, /submit_order_details/);
+  assert.match(SYSTEM_PROMPT, /furniture and ergonomic chairs are IN scope/i);
 });

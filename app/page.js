@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import "./chat.css";
 import { Icon } from "./chat/Icon";
 import { Answer } from "./chat/Answer";
@@ -10,16 +11,21 @@ import {
   PREFERRED_DEFAULT,
   STARTERS,
   endThinking,
+  formatOrderDetailsMessage,
   loadState,
   saveState,
   toApiMessages,
   toPersianNumber,
   uid,
+  userStorageKey,
 } from "./chat/helpers";
 
 /* =========================================================== main component */
 
 export default function Home() {
+  const router = useRouter();
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -42,10 +48,38 @@ export default function Home() {
   const textareaRef = useRef(null);
   const abortRef = useRef(null);
 
+  /* --------------------------------------------------------------- auth */
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/auth/me")
+      .then(async (res) => {
+        if (cancelled) return;
+        if (!res.ok) {
+          router.replace("/login");
+          return;
+        }
+        const data = await res.json().catch(() => null);
+        if (!cancelled && data?.user?.phone) setUser({ phone: data.user.phone });
+        else router.replace("/login");
+      })
+      .catch(() => {
+        if (!cancelled) router.replace("/login");
+      })
+      .finally(() => {
+        if (!cancelled) setAuthLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
+
   /* ------------------------------------------------- restore saved session */
 
   useEffect(() => {
-    const saved = loadState();
+    if (!user) return;
+    const saved = loadState(userStorageKey(user.phone));
+    const base = loadState();
     if (saved) {
       if (Array.isArray(saved.messages)) {
         // A message that was mid-thinking when the page closed is not live anymore.
@@ -69,22 +103,24 @@ export default function Home() {
         }
       }
       if (typeof saved.think === "boolean") setThinkEnabled(saved.think);
-      if (saved.theme) setTheme(saved.theme);
     }
+    if (base?.theme) setTheme(base.theme);
     setHydrated(true);
-  }, []);
+  }, [user]);
 
   // Persist only after the saved session has been restored. Saving earlier
   // overwrites it with defaults, and React StrictMode runs effects twice in dev,
   // so the second run would then restore those defaults.
   // Messages are not saved while streaming to avoid a write per token.
   useEffect(() => {
-    if (hydrated && !loading) saveState({ messages });
-  }, [hydrated, loading, messages]);
+    if (hydrated && !loading && user) {
+      saveState({ messages }, userStorageKey(user.phone));
+    }
+  }, [hydrated, loading, messages, user]);
 
   useEffect(() => {
-    if (hydrated) saveState({ think: thinkEnabled });
-  }, [hydrated, thinkEnabled]);
+    if (hydrated && user) saveState({ think: thinkEnabled }, userStorageKey(user.phone));
+  }, [hydrated, thinkEnabled, user]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -130,7 +166,7 @@ export default function Home() {
       const list = data.models || [];
       setModels(list);
       setSelectedModel((prev) => {
-        const saved = loadState()?.model;
+        const saved = user ? loadState(userStorageKey(user.phone))?.model : null;
         if (prev && list.includes(prev)) return prev;
         if (saved && list.includes(saved)) return saved;
         if (list.includes(PREFERRED_DEFAULT)) return PREFERRED_DEFAULT;
@@ -142,15 +178,17 @@ export default function Home() {
     } finally {
       setModelsLoading(false);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
-    loadModels();
-  }, [loadModels]);
+    if (user) loadModels();
+  }, [loadModels, user]);
 
   useEffect(() => {
-    if (selectedModel) saveState({ model: selectedModel });
-  }, [selectedModel]);
+    if (selectedModel && user) {
+      saveState({ model: selectedModel }, userStorageKey(user.phone));
+    }
+  }, [selectedModel, user]);
 
   /* --------------------------------------------------------- scroll anchor */
 
@@ -227,6 +265,7 @@ export default function Home() {
               result: evt.result,
               ms: evt.ms,
               ...(evt.map ? { map: evt.map } : {}),
+              ...(evt.form ? { form: evt.form } : {}),
             };
             if (idx === -1) tools.push(next);
             else tools[idx] = { ...tools[idx], ...next };
@@ -324,6 +363,7 @@ export default function Home() {
               status: "done",
               result: t.result,
               ...(t.map ? { map: t.map } : {}),
+              ...(t.form ? { form: t.form } : {}),
             })),
           }));
           const maps = (data.toolLog || []).filter((t) => t.map);
@@ -419,12 +459,27 @@ export default function Home() {
   }, []);
 
   const send = useCallback(
-    async (rawText) => {
+    async (rawText, options = {}) => {
       const fromStarter = rawText !== undefined;
       const text = (fromStarter ? rawText : input).trim();
       if (!text || loading || !selectedModel) return;
 
-      const history = [...messages, { id: uid(), role: "user", content: text }];
+      let baseMessages = messages;
+      if (options.markForm) {
+        const { messageId, toolId } = options.markForm;
+        baseMessages = messages.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                tools: (m.tools || []).map((t) =>
+                  t.id === toolId ? { ...t, formSubmitted: true } : t,
+                ),
+              }
+            : m,
+        );
+      }
+
+      const history = [...baseMessages, { id: uid(), role: "user", content: text }];
 
       setMessages([
         ...history,
@@ -448,6 +503,15 @@ export default function Home() {
       await runCompletion(history);
     },
     [input, loading, selectedModel, messages, runCompletion, resetTextarea],
+  );
+
+  const handleOrderSubmit = useCallback(
+    (messageId, toolId, form, values) => {
+      if (loading) return;
+      const text = formatOrderDetailsMessage(form.orderRef, values);
+      send(text, { markForm: { messageId, toolId } });
+    },
+    [loading, send],
   );
 
   const regenerate = useCallback(async () => {
@@ -474,6 +538,12 @@ export default function Home() {
   const stop = useCallback(() => {
     abortRef.current?.abort();
   }, []);
+
+  async function logout() {
+    if (loading) stop();
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    router.replace("/login");
+  }
 
   function newChat() {
     if (loading) stop();
@@ -510,6 +580,16 @@ export default function Home() {
 
   const lastIndex = messages.length - 1;
   const modelReady = Boolean(selectedModel);
+
+  if (authLoading || !user) {
+    return (
+      <div className="viewport" dir="rtl" lang="fa">
+        <div className="app auth-loading-screen">
+          <div className="auth-loading">در حال بررسی وضعیت ورود…</div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="viewport" dir="rtl" lang="fa">
@@ -551,6 +631,16 @@ export default function Home() {
           <span className="topbar-spacer" />
 
           <div className="topbar-tools">
+            <button
+              className="icon-btn"
+              onClick={logout}
+              title={`خروج از حساب (${toPersianNumber(user.phone)})`}
+              aria-label="خروج از حساب"
+              type="button"
+            >
+              <Icon.Logout />
+            </button>
+
             <button
               className={`icon-btn ${mapOpen ? "on" : ""}`}
               onClick={() => setMapOpen((v) => !v)}
@@ -635,6 +725,7 @@ export default function Home() {
                       isStreaming={loading && i === lastIndex}
                       onRegenerate={regenerate}
                       canRegenerate={!loading && i === lastIndex}
+                      onOrderSubmit={handleOrderSubmit}
                     />
                   </div>
                 ),
@@ -700,7 +791,7 @@ export default function Home() {
             <span className="keys">
               <kbd>Shift</kbd>+<kbd>Enter</kbd>
             </span>{" "}
-            خط جدید · <kbd>Esc</kbd> توقف
+            خط جدید · <kbd>Esc</kbd> توقف · کاربر: {toPersianNumber(user.phone)}
           </div>
         </div>
         </div>

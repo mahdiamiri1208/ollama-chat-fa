@@ -46,23 +46,52 @@ export function formatShortDuration(ms) {
   return formatSeconds(ms);
 }
 
-export function loadState() {
+export function userStorageKey(phone) {
+  return phone ? `${STORAGE_KEY}:${phone}` : STORAGE_KEY;
+}
+
+export function loadState(key = STORAGE_KEY) {
   if (typeof window === "undefined") return null;
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || "null");
+    return JSON.parse(localStorage.getItem(key) || "null");
   } catch {
     return null;
   }
 }
 
-export function saveState(patch) {
+export function saveState(patch, key = STORAGE_KEY) {
   if (typeof window === "undefined") return;
   try {
-    const current = loadState() || {};
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...current, ...patch }));
+    const current = loadState(key) || {};
+    localStorage.setItem(key, JSON.stringify({ ...current, ...patch }));
   } catch {
     // Storage can be full or blocked; persistence is a convenience, not a requirement.
   }
+}
+
+const LATIN_DIGITS = "0123456789";
+
+export function toLatinDigits(value) {
+  return String(value ?? "")
+    .replace(/[۰-۹]/g, (d) => LATIN_DIGITS[PERSIAN_DIGITS.indexOf(d)])
+    .replace(/[٠-٩]/g, (d) => LATIN_DIGITS["٠١٢٣٤٥٦٧٨٩".indexOf(d)]);
+}
+
+export function formatOrderDetailsMessage(orderRef, values) {
+  const line = (label, value) => `${label}: ${value || "-"}`;
+  return [
+    `اطلاعات سفارش (شناسه: ${orderRef}):`,
+    line("استان", values.province),
+    line("شهر", values.city),
+    line("خیابان", values.street),
+    line("کوچه", values.alley),
+    line("پلاک", values.plaque),
+    line("واحد", values.unit),
+    line("کد پستی", toLatinDigits(values.postal_code)),
+    line("کد تخفیف", values.discount_code ? toLatinDigits(values.discount_code) : "-"),
+    "",
+    "لطفاً این اطلاعات را با ابزار submit_order_details برای همین شناسه ثبت کن و کد تأیید را به من بده.",
+  ].join("\n");
 }
 
 // Patch that closes the thinking phase and freezes its final duration.

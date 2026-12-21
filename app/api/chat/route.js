@@ -1,3 +1,4 @@
+import { getSessionUser } from "../../../lib/auth.mjs";
 import { DEFAULT_MODEL, streamAssistant } from "../../../lib/chat.mjs";
 import { getMaxChatBodyBytes, isModelAllowed } from "../../../lib/config.mjs";
 import {
@@ -63,6 +64,7 @@ export async function POST(req) {
 
   const lastUserText =
     [...messages].reverse().find((m) => m.role === "user")?.content || "";
+  const user = getSessionUser(req);
 
   const upstreamAbort = new AbortController();
   const onReqAbort = () => upstreamAbort.abort();
@@ -126,6 +128,7 @@ export async function POST(req) {
         think,
         signal: upstreamAbort.signal,
         lastUserText,
+        user,
       })
         .then(() => {
           logEnd("done");

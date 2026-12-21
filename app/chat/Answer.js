@@ -2,6 +2,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import { Icon } from "./Icon";
+import { OrderForm } from "./OrderForm";
 import { ThinkingPanel } from "./ThinkingPanel";
 import { ToolTimeline } from "./ToolTimeline";
 import { markdownComponents } from "./CodeBlock";
@@ -13,7 +14,7 @@ import {
   toPersianNumber,
 } from "./helpers";
 
-export function Answer({ message, isStreaming, onRegenerate, canRegenerate }) {
+export function Answer({ message, isStreaming, onRegenerate, canRegenerate, onOrderSubmit }) {
   const [copied, setCopied] = useState(false);
   const hasBody = Boolean(message.content);
   const responseMs =
@@ -88,9 +89,20 @@ export function Answer({ message, isStreaming, onRegenerate, canRegenerate }) {
         )
       )}
 
+      {(message.tools || []).map((tool) =>
+        tool.form ? (
+          <OrderForm
+            key={tool.id}
+            form={tool.form}
+            disabled={Boolean(tool.formSubmitted) || isStreaming}
+            onSubmit={(values) => onOrderSubmit?.(message.id, tool.id, tool.form, values)}
+          />
+        ) : null,
+      )}
+
       {isStreaming && responseMs !== null && (
         <div className="response-duration" aria-live="off">
-          زمان پاسخ: {formatShortDuration(responseMs)}
+          <span>زمان پاسخ: {formatShortDuration(responseMs)}</span>
         </div>
       )}
 
