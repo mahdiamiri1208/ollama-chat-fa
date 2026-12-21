@@ -1,9 +1,16 @@
 {
   "shipping": {
-    "default_fee_toman": null,
-    "free_shipping_minimum_toman": null,
-    "delivery_days": null,
-    "city_fees": {},
-    "note": ""
+    "default_fee_toman": 45000,
+    "free_shipping_minimum_toman": 5000000,
+    "delivery_days": "۲ تا ۴ روز کاری",
+    "city_fees": {
+      "تهران": 35000,
+      "کرج": 40000,
+      "اصفهان": 50000,
+      "مشهد": 55000,
+      "شیراز": 55000,
+      "تبریز": 55000
+    },
+    "note": "ارسال سفارش‌های بالای ۵ میلیون تومان رایگان است؛ برای سایر شهرها نرخ پیش‌فرض اعمال می‌شود."
   }
 }

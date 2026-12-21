@@ -167,17 +167,69 @@ test("check_inventory: unknown product is rejected", async () => {
   assert.match(tool.result, /همچین محصولی در فروشگاه ما وجود ندارد/);
 });
 
-test("get_shipping_info: never invents unconfigured shipping data", async () => {
+test("get_shipping_info: reports configured shipping policy and city fees", async () => {
   const shipping = storeInfo.shipping;
   if (typeof shipping?.default_fee_toman !== "number") {
     const plain = await callTool("get_shipping_info", {});
     assert.match(plain.result, /هزینه ارسال برای این مقصد در اطلاعات فروشگاه ثبت نشده است/);
     const withCity = await callTool("get_shipping_info", { city: "تهران" });
     assert.match(withCity.result, /ثبت نشده است/);
-  } else {
-    const tool = await callTool("get_shipping_info", {});
-    assert.ok(tool.result.includes(`${fa(shipping.default_fee_toman)} تومان`));
+    return;
   }
+
+  const plain = await callTool("get_shipping_info", {});
+  assert.ok(plain.result.includes(`هزینه ارسال: ${fa(shipping.default_fee_toman)} تومان`));
+  if (typeof shipping.free_shipping_minimum_toman === "number") {
+    assert.ok(plain.result.includes(`بالای ${fa(shipping.free_shipping_minimum_toman)} تومان رایگان است`));
+  }
+  if (shipping.delivery_days) {
+    assert.ok(plain.result.includes(`زمان تقریبی تحویل: ${shipping.delivery_days}`));
+  }
+
+  const city = Object.keys(shipping.city_fees || {})[0];
+  if (city) {
+    const withCity = await callTool("get_shipping_info", { city });
+    assert.ok(
+      withCity.result.includes(`هزینه ارسال به ${city}: ${fa(shipping.city_fees[city])} تومان`),
+    );
+  }
+
+  const unknownCity = await callTool("get_shipping_info", { city: "قزوین" });
+  assert.ok(
+    unknownCity.result.includes(`هزینه ارسال به قزوین: ${fa(shipping.default_fee_toman)} تومان`),
+  );
+});
+
+test("get_product_reviews: returns average, distribution and recent reviews from data", async () => {
+  const product = store.products.find((p) => p.name.includes("آریا"));
+  const tool = await callTool("get_product_reviews", { product_name: "هدفون آریا" });
+  assert.equal(tool.status, "done");
+
+  assert.ok(tool.result.includes(product.name));
+  assert.ok(tool.result.includes(`میانگین امتیاز ${product.average_rating}/۵`));
+  assert.ok(tool.result.includes(`تعداد نظرات: ${product.review_count}`));
+
+  for (const star of [5, 4, 3, 2, 1]) {
+    const count = product.reviews.filter((r) => r.rating === star).length;
+    assert.ok(
+      tool.result.includes(`${fa(star)} ستاره: ${fa(count)}`),
+      `missing rating distribution for ${star} stars`,
+    );
+  }
+
+  const dateValue = (d) => d.split("/").reduce((acc, n) => acc * 100 + Number(n), 0);
+  const latest = product.reviews.slice().sort((a, b) => dateValue(b.date) - dateValue(a.date))[0];
+  assert.ok(tool.result.includes(latest.author), "latest reviewer should be included");
+  assert.ok(
+    tool.result.includes(latest.text.replace(/\s+/g, " ").trim().slice(0, 25)),
+    "latest review text should be included",
+  );
+
+  const ambiguous = await callTool("get_product_reviews", { product_name: "هدفون" });
+  assert.match(ambiguous.result, /چند محصول با این توضیحات پیدا شد/);
+
+  const missing = await callTool("get_product_reviews", { product_name: "یخچال" });
+  assert.match(missing.result, /همچین محصولی در فروشگاه ما وجود ندارد/);
 });
 
 test("tools schema offered to Ollama stays in sync with store categories", async () => {
@@ -192,9 +244,12 @@ test("tools schema offered to Ollama stays in sync with store categories", async
   const names = body.tools.map((t) => t.function.name).sort();
   assert.deepEqual(names, [
     "check_inventory",
+    "confirm_order",
     "get_price_extremes",
+    "get_product_reviews",
     "get_shipping_info",
     "list_products",
+    "prepare_order",
     "search_products_semantic",
   ]);
 
@@ -222,4 +277,131 @@ test("multiple tool calls in one turn are executed and returned with matching id
   assert.deepEqual(toolMessages.map((m) => m.tool_call_id), ["call_0", "call_1"]);
   assert.equal(toolMessages[0].content, finished[0].result);
   assert.equal(toolMessages[1].content, finished[1].result);
+});
+
+const ORDER_CODE_RE = /کد تأیید: ([A-Z2-9]{5})/;
+
+function toolTurnScript(name, args, finalContent = "انجام شد.") {
+  return [
+    [
+      {
+        model: "gpt-oss:20b",
+        message: {
+          role: "assistant",
+          content: "",
+          tool_calls: [{ id: "call_s", function: { name, arguments: args } }],
+        },
+        done: false,
+      },
+      {
+        model: "gpt-oss:20b",
+        message: { role: "assistant", content: "" },
+        done: true,
+        eval_count: 5,
+        eval_duration: 0.5e9,
+        total_duration: 1e9,
+      },
+    ],
+    [
+      { model: "gpt-oss:20b", message: { role: "assistant", content: finalContent }, done: false },
+      {
+        model: "gpt-oss:20b",
+        message: { role: "assistant", content: "" },
+        done: true,
+        eval_count: 5,
+        eval_duration: 0.5e9,
+        total_duration: 1e9,
+      },
+    ],
+  ];
+}
+
+async function scriptedRun(userText, script) {
+  mock.reset();
+  mock.setScript(script);
+  const events = [];
+  await streamAssistant({
+    emit: (e) => events.push(e),
+    messages: [{ role: "user", content: userText }],
+    model: "gpt-oss:20b",
+    think: false,
+    signal: new AbortController().signal,
+    lastUserText: userText,
+  });
+  const finished = events.filter((e) => e.type === "tool" && e.status !== "running");
+  assert.equal(finished.length, 1, "expected exactly one finished tool event");
+  return finished[0];
+}
+
+test("prepare_order: creates a pending order with a confirmation code and correct total", async () => {
+  const product = store.products.find((p) => p.name.includes("آریا"));
+  const tool = await callTool("prepare_order", { product_name: "هدفون آریا", quantity: 2 });
+
+  assert.equal(tool.status, "done");
+  assert.match(tool.result, /سفارش در انتظار تأیید ساخته شد/);
+  const code = tool.result.match(ORDER_CODE_RE);
+  assert.ok(code, `expected a confirmation code in: ${tool.result}`);
+  assert.ok(tool.result.includes(`محصول: ${product.name}`));
+  assert.ok(tool.result.includes("تعداد: ۲ عدد"));
+  assert.ok(tool.result.includes(`قیمت واحد: ${fa(product.price)} تومان`));
+  assert.ok(tool.result.includes(`مبلغ کل: ${fa(product.price * 2)} تومان`));
+  assert.match(tool.result, /پیام بعدی/);
+});
+
+test("prepare_order: validates quantity, stock and ambiguous product names", async () => {
+  const zero = await callTool("prepare_order", { product_name: "هدفون آریا", quantity: 0 });
+  assert.match(zero.result, /تعداد سفارش باید عدد صحیح بین ۱ تا ۱۰۰۰ باشد/);
+
+  const huge = await callTool("prepare_order", { product_name: "هدفون آریا", quantity: 500 });
+  const product = store.products.find((p) => p.name.includes("آریا"));
+  assert.match(huge.result, /موجودی کافی نیست/);
+  assert.ok(huge.result.includes(`${product.stock} عدد موجود است`));
+
+  const ambiguous = await callTool("prepare_order", { product_name: "هدفون" });
+  assert.match(ambiguous.result, /چند محصول با این توضیحات پیدا شد/);
+
+  const missing = await callTool("prepare_order", { product_name: "یخچال" });
+  assert.match(missing.result, /همچین محصولی در فروشگاه ما وجود ندارد/);
+});
+
+test("confirm_order: only succeeds when the user's own message contains the code", async () => {
+  const product = store.products.find((p) => p.name.includes("آریا"));
+  const prepared = await callTool("prepare_order", { product_name: "هدفون آریا" });
+  const code = prepared.result.match(ORDER_CODE_RE)[1];
+
+  // مدل تلاش می‌کند بدون فرستادن کد از طرف کاربر سفارش را تأیید کند.
+  const rejected = await scriptedRun(
+    "لطفاً سفارشم رو ثبت کن",
+    toolTurnScript("confirm_order", { order_id: code }),
+  );
+  assert.match(rejected.result, /تأیید سفارش رد شد/);
+  assert.match(rejected.result, /پیام خود کاربر/);
+
+  // کاربر خودش کد را می‌فرستد؛ همان سفارش در انتظار باقی مانده و حالا تأیید می‌شود.
+  const accepted = await scriptedRun(
+    `تأیید ${code}`,
+    toolTurnScript("confirm_order", { order_id: code }),
+  );
+  assert.match(accepted.result, /^سفارش تأیید شد\./);
+  assert.ok(accepted.result.includes(`کد سفارش: ${code}`));
+  assert.ok(accepted.result.includes(`محصول: ${product.name}`));
+  assert.ok(accepted.result.includes(`مبلغ کل: ${fa(product.price)} تومان`));
+
+  // تأیید دوباره‌ی همان کد باید رد شود.
+  const again = await scriptedRun(
+    `تأیید ${code}`,
+    toolTurnScript("confirm_order", { order_id: code }),
+  );
+  assert.match(again.result, /در انتظار تأیید نیست یا منقضی شده است/);
+});
+
+test("confirm_order: rejects missing and unknown codes", async () => {
+  const missing = await scriptedRun("تأیید", toolTurnScript("confirm_order", {}));
+  assert.match(missing.result, /کد سفارش مشخص نشده است/);
+
+  const unknown = await scriptedRun(
+    "تأیید ZZZZZ",
+    toolTurnScript("confirm_order", { order_id: "ZZZZZ" }),
+  );
+  assert.match(unknown.result, /در انتظار تأیید نیست یا منقضی شده است/);
 });

@@ -6,6 +6,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // داخل آخرین پیام کاربر انتخاب می‌شود و همه‌ی درخواست‌های chat/embed را ثبت می‌کند.
 export async function startMockOllama({ port = 0 } = {}) {
   const stats = { embeds: [], chats: 0, chatBodies: [] };
+  const script = [];
 
   function sendLine(res, obj) {
     try {
@@ -58,6 +59,18 @@ export async function startMockOllama({ port = 0 } = {}) {
       const lastUser =
         [...msgs].reverse().find((m) => m.role === "user")?.content || "";
       const hasToolResult = msgs.some((m) => m.role === "tool");
+
+      // تست‌هایی که به پاسخ‌های دقیق‌تر نیاز دارند، توالی چانک‌ها را از قبل می‌چینند.
+      if (script.length > 0) {
+        const chunks = script.shift();
+        res.writeHead(200, { "Content-Type": "application/x-ndjson" });
+        for (const chunk of chunks) {
+          sendLine(res, chunk);
+          await sleep(3);
+        }
+        end(res);
+        return;
+      }
 
       if (lastUser.includes("fail500")) {
         res.writeHead(500, { "Content-Type": "application/json" });
@@ -217,6 +230,11 @@ export async function startMockOllama({ port = 0 } = {}) {
       stats.embeds = [];
       stats.chats = 0;
       stats.chatBodies = [];
+      script.length = 0;
+    },
+    setScript(responses) {
+      script.length = 0;
+      script.push(...responses);
     },
     close: () => new Promise((resolve) => server.close(resolve)),
   };
