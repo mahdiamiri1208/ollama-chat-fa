@@ -30,8 +30,9 @@ function norm(a) {
 
 // PCA با روش Gram: چون تعداد نمونه‌ها (۳۵) از تعداد ابعاد (۱۰۲۴) کمتر است،
 // ماتریس کواریانس را در فضای نمونه‌ها می‌سازیم (۳۵×۳۵) و با power iteration
-// دو مؤلفه‌ی اصلی را پیدا می‌کنیم — بدون هیچ وابستگی خارجی.
-function pca2(vectors) {
+// سه مؤلفه‌ی اصلی را پیدا می‌کنیم — بدون هیچ وابستگی خارجی.
+// سه مؤلفه ذخیره می‌شود تا نقشه هم حالت دوبعدی و هم سه‌بعدی داشته باشد.
+function pca(vectors) {
   const n = vectors.length;
   const dim = vectors[0].length;
 
@@ -52,11 +53,11 @@ function pca2(vectors) {
   const totalVariance = gram.reduce((s, row, i) => s + row[i], 0);
 
   const components = [];
-  const coords = Array.from({ length: n }, () => [0, 0]);
+  const coords = Array.from({ length: n }, () => [0, 0, 0]);
   const eigenvalues = [];
   let work = gram;
 
-  for (let c = 0; c < 2; c++) {
+  for (let c = 0; c < 3; c++) {
     let v = Array.from({ length: n }, (_, i) => (i === c ? 1 : 0.01));
     v = v.map((x) => x / norm(v));
 
@@ -88,11 +89,15 @@ function pca2(vectors) {
     );
   }
 
-  const explained =
+  const explained2d =
+    totalVariance > 0
+      ? (eigenvalues[0] + eigenvalues[1]) / totalVariance
+      : 0;
+  const explained3d =
     totalVariance > 0
       ? eigenvalues.reduce((s, x) => s + x, 0) / totalVariance
       : 0;
-  return { mean, components, coords, explained };
+  return { mean, components, coords, explained2d, explained3d };
 }
 
 const round = (x, p) => Number(x.toFixed(p));
@@ -113,14 +118,17 @@ async function main() {
   const dim = vectors[0].length;
   console.log(`بعد بردارها: ${dim}`);
 
-  const { mean, components, coords, explained } = pca2(vectors);
-  console.log(`اطلاعات حفظ‌شده در نقشه‌ی دوبعدی: ${(explained * 100).toFixed(1)}٪`);
+  const { mean, components, coords, explained2d, explained3d } = pca(vectors);
+  console.log(
+    `اطلاعات حفظ‌شده — دوبعدی: ${(explained2d * 100).toFixed(1)}٪ — سه‌بعدی: ${(explained3d * 100).toFixed(1)}٪`,
+  );
 
   const index = {
     model: EMBED_MODEL,
     dim,
     builtAt: new Date().toISOString(),
-    varianceExplained: round(explained, 4),
+    varianceExplained: round(explained3d, 4),
+    varianceExplained2d: round(explained2d, 4),
     mean: mean.map((x) => round(x, 6)),
     components: components.map((u) => u.map((x) => round(x, 6))),
     products: products.map((p, i) => ({
@@ -129,6 +137,7 @@ async function main() {
       vector: vectors[i].map((x) => round(x, 6)),
       x: round(coords[i][0], 4),
       y: round(coords[i][1], 4),
+      z: round(coords[i][2], 4),
     })),
   };
 
