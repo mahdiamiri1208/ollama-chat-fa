@@ -1,7 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
 import { OLLAMA_BASE_URL } from "../../../lib/ollama.mjs";
 import { semanticSearch } from "../../../lib/semantic.mjs";
+import { loadStoreData, loadStoreInfo } from "../../../lib/store.mjs";
 
 export const runtime = "nodejs";
 
@@ -9,28 +8,8 @@ const OLLAMA_URL = `${OLLAMA_BASE_URL}/api/chat`;
 const DEFAULT_MODEL = "gpt-oss:20b";
 const MAX_TOOL_ITERATIONS = 6;
 const MAX_LIST_RESULTS = 15;
-
-const WORKSPACE_DIR = process.cwd();
-const DATA_DIR = path.join(WORKSPACE_DIR, "data");
-const STORE_DATA_PATH = path.join(DATA_DIR, "store-data.json");
-const STORE_INFO_PATH = path.join(DATA_DIR, "store-info.json");
-
-function loadStoreData() {
-  try {
-    const raw = fs.readFileSync(STORE_DATA_PATH, "utf-8");
-    return JSON.parse(raw);
-  } catch (err) {
-    return null;
-  }
-}
-
-function loadStoreInfo() {
-  try {
-    return JSON.parse(fs.readFileSync(STORE_INFO_PATH, "utf-8"));
-  } catch {
-    return null;
-  }
-}
+// اگر embed نقشه‌ی سؤال تا این مدت آماده نشود، استریم را بیشتر نگه نمی‌داریم.
+const QUESTION_MAP_TIMEOUT_MS = 2000;
 
 function normalizePersian(text) {
   return text
@@ -395,11 +374,21 @@ async function* ollamaChunks(res) {
 
 // یک دور کامل گفتگو با مدل (شامل حلقه‌ی tool-calling) را اجرا می‌کند و
 // رویدادهای NDJSON را از طریق emit به رابط کاربری می‌فرستد.
-async function streamAssistant({ emit, messages, model, tools, think, signal }) {
+async function streamAssistant({
+  emit,
+  messages,
+  model,
+  tools,
+  think,
+  signal,
+  lastUserText,
+}) {
   const conversation = [{ role: "system", content: SYSTEM_PROMPT }, ...messages];
   const toolLog = [];
   const stats = { tokens: 0, evalNs: 0, totalNs: 0 };
   let anyContent = false;
+  let semanticMapSent = false;
+  let questionMapPromise = null;
 
   const emitStats = () => {
     if (stats.tokens <= 0) return;
@@ -412,6 +401,30 @@ async function streamAssistant({ emit, messages, model, tools, think, signal }) 
           ? Number((stats.tokens / (stats.evalNs / 1e9)).toFixed(2))
           : 0,
     });
+  };
+
+  // embed نقشه‌ی سؤال فقط وقتی شروع می‌شود که معلوم باشد مسیر به نقشه‌ی ابزار
+  // معنایی نمی‌رسد؛ تا وقتی ابزار معنایی صدا زده می‌شود embed اضافه نرود.
+  const startQuestionMap = () => {
+    if (questionMapPromise || semanticMapSent || !lastUserText) return;
+    questionMapPromise = semanticSearch(lastUserText, { signal })
+      .then(({ map }) => map || null)
+      .catch(() => null);
+  };
+
+  const finishWithMap = async () => {
+    if (!semanticMapSent && questionMapPromise) {
+      let timer;
+      const map = await Promise.race([
+        questionMapPromise,
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(null), QUESTION_MAP_TIMEOUT_MS);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (map && !signal.aborted) emit({ type: "map", map });
+    }
+    emitStats();
   };
 
   for (let turn = 0; turn < MAX_TOOL_ITERATIONS; turn++) {
@@ -432,6 +445,7 @@ async function streamAssistant({ emit, messages, model, tools, think, signal }) 
       if (msg.content) {
         content += msg.content;
         anyContent = true;
+        startQuestionMap();
         emit({ type: "content", delta: msg.content });
       }
       if (Array.isArray(msg.tool_calls)) {
@@ -453,12 +467,13 @@ async function streamAssistant({ emit, messages, model, tools, think, signal }) 
 
     if (toolCalls.length === 0) {
       if (!anyContent) {
+        startQuestionMap();
         const fallback = toolLog.length
           ? `بر اساس داده‌های فروشگاه:\n${toolLog.at(-1).result}`
           : "مدل پاسخ متنی تولید نکرد؛ لطفاً دوباره تلاش کنید.";
         emit({ type: "content", delta: fallback });
       }
-      emitStats();
+      await finishWithMap();
       return;
     }
 
@@ -517,6 +532,7 @@ async function streamAssistant({ emit, messages, model, tools, think, signal }) 
 
       const ms = Date.now() - startedAt;
       toolLog.push({ name: fnName, args: fnArgs, result: resultText });
+      if (map) semanticMapSent = true;
 
       emit({
         type: "tool",
@@ -535,9 +551,13 @@ async function streamAssistant({ emit, messages, model, tools, think, signal }) 
         tool_call_id: id,
       });
     }
+
+    // اگر ابزار معنایی صدا زده نشد، embed سؤال را موازی با دور بعدی مدل شروع کن.
+    startQuestionMap();
   }
 
   if (!anyContent) {
+    startQuestionMap();
     emit({
       type: "content",
       delta: toolLog.length
@@ -545,7 +565,7 @@ async function streamAssistant({ emit, messages, model, tools, think, signal }) 
         : "تعداد دفعات فراخوانی ابزار بیش از حد مجاز شد.",
     });
   }
-  emitStats();
+  await finishWithMap();
 }
 
 export async function POST(req) {
@@ -577,8 +597,6 @@ export async function POST(req) {
   const store = loadStoreData();
   const tools = [...STATIC_TOOLS, buildListProductsTool(store)];
 
-  // شباهتِ خودِ سؤال کاربر موازی با پاسخ مدل حساب می‌شود تا نه شروع پاسخ را
-  // عقب بیندازد و نه نمودار خالی بماند (حتی اگر مدل ابزار معنایی را صدا نزند).
   const lastUserText =
     [...messages].reverse().find((m) => m.role === "user")?.content || "";
 
@@ -589,15 +607,11 @@ export async function POST(req) {
 
   const encoder = new TextEncoder();
   let closed = false;
-  let toolMapSent = false;
 
   const stream = new ReadableStream({
     start(out) {
       const emit = (event) => {
         if (closed) return;
-        // نقشه‌ی ابزار بر نقشه‌ی سؤال اولویت دارد، مثل مسیر غیراستریمی.
-        if (event.type === "tool" && event.map) toolMapSent = true;
-        if (event.type === "map" && toolMapSent) return;
         try {
           out.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
         } catch {
@@ -615,16 +629,6 @@ export async function POST(req) {
         }
       };
 
-      if (lastUserText) {
-        semanticSearch(lastUserText, { signal: upstreamAbort.signal })
-          .then(({ map }) => {
-            if (map) emit({ type: "map", map });
-          })
-          .catch(() => {
-            // اگر embed در دسترس نبود، بدون نقشه ادامه می‌دهیم.
-          });
-      }
-
       streamAssistant({
         emit,
         messages,
@@ -632,6 +636,7 @@ export async function POST(req) {
         tools,
         think,
         signal: upstreamAbort.signal,
+        lastUserText,
       })
         .then(finish)
         .catch((err) => {
