@@ -56,7 +56,13 @@ npm run dev
 | فایل | نقش |
 |---|---|
 | `app/layout.js` | چیدمان ریشه؛ بارگذاری فونت‌ها با `next/font` و اسکریپتی که تمِ ذخیره‌شده را پیش از اولین رندر اعمال می‌کند |
-| `app/page.js` | منطق و رابط چت — مدیریت پاسخ، پنل تفکر، انتخاب‌گر مدل، تم، اسکرول، نقشه‌ی معنی |
+| `app/page.js` | منطق چت — state گفتگو، مصرف استریم NDJSON، تم، اسکرول، توقف/بازسازی و ذخیره‌ی محلی |
+| `app/chat/Answer.js` | رندر پاسخ مارک‌داون به‌همراه پنل تفکر و تایم‌لاین ابزار |
+| `app/chat/MapView.js` | نقشه‌ی معنایی دوبعدی/سه‌بعدی محصولات و امتیاز شباهت |
+| `app/chat/ModelPicker.js` | انتخاب‌گر مدل |
+| `app/chat/ThinkingPanel.js`، `app/chat/ToolTimeline.js` | نمایش خروجی تفکر مدل و وضعیت اجرای ابزارها |
+| `app/chat/CodeBlock.js` | بلوک کد و کامپوننت‌های سفارشی مارک‌داون |
+| `app/chat/Icon.js`، `app/chat/helpers.js` | آیکون‌های SVG و توابع کمکی UI (ذخیره‌ی state، فرمت اعداد/زمان، ساخت پیام‌های API) |
 | `app/chat.css` | استایل‌ها — توکن‌های تم با `light-dark()`، پشتیبانی کامل RTL (از جمله اسکرول‌بار سمت راست) |
 
 ## قرارداد API مورد انتظار
@@ -130,6 +136,8 @@ API فقط نقش‌های `user` و `assistant` را از تاریخچه می�
 | `lib/semantic.mjs` | جست‌وجوی معنایی، پذیرش/رتبه‌بندی ترکیبی و ساخت داده‌ی نقشه |
 | `lib/product-text.mjs` | متن غنی‌شده‌ی محصول (دسته‌بندی + امتیاز + چکیده‌ی نظرات) برای embedding و تطبیق واژگانی |
 | `lib/store.mjs` | خواندن کش‌شده‌ی `store-data.json` و `store-info.json` بر اساس mtime |
+| `lib/types.mjs` | تعریف تایپ‌های مشترک به‌صورت JSDoc برای `npm run typecheck` |
+| `tsconfig.typecheck.json` | پیکربندی `tsc` با `checkJs` برای بررسی نوع کدهای `lib/*.mjs` و مسیر API |
 | `scripts/build-embeddings.mjs` | ساخت `data/embeddings.json` (بردار محصولات + PCA) |
 | `scripts/eval-semantic.mjs` | ارزیابی عددی بازیابی روی مجموعه‌ی برچسب‌دار (`npm run eval:semantic`) |
 | `docs/retrieval-eval-fa.md` | گزارش عددی قبل/بعد از ارتقای بازیابی برای فصل ارزیابی |
@@ -147,14 +155,17 @@ API فقط نقش‌های `user` و `assistant` را از تاریخچه می�
 
 ```bash
 npm test                  # آفلاین: ابزارها + قرارداد استریم (Ollama ماک، بدون نیاز به سرویس بیرونی)
+npm run typecheck         # بررسی نوع کدهای lib و مسیر API با tsc و JSDoc (بدون emit)
 npm run test:semantic     # کیفیت جست‌وجوی معنایی و آستانه‌های ترکیبی روی Ollama واقعی
 npm run eval:semantic     # گزارش عددی دقت بازیابی (Hit@k، MRR، Precision/Recall، رد خارج از دامنه)
 npm run test:api "سؤال"   # تست دستی روی سرور در حال اجرا (npm run dev / npm start)
 ```
 
-- `npm test` در GitHub Actions (`.github/workflows/ci.yml`) همراه با
-  `npm run build` اجرا می‌شود.
+- `npm test` و `npm run typecheck` در GitHub Actions (`.github/workflows/ci.yml`)
+  همراه با `npm run build` اجرا می‌شوند.
 - `npm run test:semantic` اگر Ollama در دسترس نباشد با skip گزارش می‌شود.
+- منطق سمت سرور در `lib/*.mjs` با JSDoc و `tsc --checkJs` (فایل `tsconfig.typecheck.json`)
+  بررسی می‌شود؛ `next build` دست‌نخورده و بدون TypeScript باقی می‌ماند.
 
 ## نکته‌ی استقرار
 
